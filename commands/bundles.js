@@ -19,11 +19,13 @@ export async function createBundle(options) {
     console.error(
       "Please set the server URL first using: npx laracap config:server-url"
     );
+    process.exitCode = 1;
     return;
   }
 
   if (!token) {
     console.error("Please login first using: npx laracap login or provide a token using --token");
+    process.exitCode = 1;
     return;
   }
 
@@ -54,13 +56,19 @@ export async function createBundle(options) {
     } catch (error) {
       spinner.fail("Failed to fetch applications");
       console.error(error.response?.data || error.message);
+      process.exitCode = 1;
       return;
     }
   }
 
   // 3. Create zip file
+  const spinner = ora("Creating bundle...").start();
   try {
-    const spinner = ora("Creating bundle...").start();
+    const sourcePath = options.path || ".";
+    if (!(await fs.promises.stat(sourcePath)).isDirectory()) {
+      throw new Error(`Bundle path must be a directory: ${sourcePath}`);
+    }
+
     const outputPath = path.join(process.cwd(), "bundle.zip");
     const output = fs.createWriteStream(outputPath);
     const archive = archiver("zip", { zlib: { level: 9 } });
@@ -68,15 +76,13 @@ export async function createBundle(options) {
     // Create a promise to handle the archive completion
     const archivePromise = new Promise((resolve, reject) => {
       output.on("close", resolve);
+      output.on("error", reject);
       archive.on("error", reject);
     });
 
     archive.pipe(output);
-    archive.directory(options.path || ".", false);
-    await archive.finalize();
-
-    // Wait for the archive to complete
-    await archivePromise;
+    archive.directory(sourcePath, false);
+    await Promise.all([archive.finalize(), archivePromise]);
     spinner.succeed("Bundle created successfully");
 
     // 4. Upload the bundle
@@ -107,8 +113,9 @@ export async function createBundle(options) {
       }
     }
 
+    let uploadResponse;
     try {
-      const uploadResponse = await axios.post(
+      uploadResponse = await axios.post(
         `${apiUrl}/api/bundles`,
         formData,
         {
@@ -121,19 +128,25 @@ export async function createBundle(options) {
         }
       );
 
-      uploadSpinner.succeed("Bundle uploaded successfully");
-      console.log("Upload response:", uploadResponse.data);
-
-      // Clean up
-      fs.unlinkSync(outputPath);
     } catch (error) {
       uploadSpinner.fail("Upload failed");
       console.error("Upload error:", error.response?.data || error.message);
-      // Keep the zip file in case of error for debugging
       console.error("Zip file retained at:", outputPath);
+      process.exitCode = 1;
+      return;
+    }
+
+    uploadSpinner.succeed("Bundle uploaded successfully");
+    console.log("Upload response:", uploadResponse.data);
+
+    try {
+      await fs.promises.unlink(outputPath);
+    } catch (error) {
+      console.warn("Could not remove the uploaded zip:", error.message);
     }
   } catch (error) {
-    const errorMsg = error.response?.data || error.message;
-    console.error("Operation error:", errorMsg);
+    spinner.fail("Bundle creation failed");
+    console.error("Operation error:", error.message);
+    process.exitCode = 1;
   }
 }

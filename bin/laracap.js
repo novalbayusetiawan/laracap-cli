@@ -33,4 +33,4 @@ program
 
 program.command("logout").description("Logout from LaraCap").action(logout);
 
-program.parse(process.argv);
+await program.parseAsync(process.argv);
