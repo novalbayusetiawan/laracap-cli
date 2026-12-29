@@ -125,7 +125,6 @@ export async function createBundle(options) {
           },
           maxContentLength: Infinity,
           maxBodyLength: Infinity,
-          maxRedirects: 0,
         }
       );
 
